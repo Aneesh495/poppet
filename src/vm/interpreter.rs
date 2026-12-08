@@ -266,15 +266,24 @@ impl Interpreter {
             // Stack-stack scoping
             b'{' => {
                 let n = self.active_stack_mut().pop();
-                self.stack_stack.begin_block(n);
+                if !self.stack_stack.begin_block(n) {
+                    self.state = VmState::Error;
+                    return self.state;
+                }
             }
             b'}' => {
                 let n = self.active_stack_mut().pop();
-                self.stack_stack.end_block(n);
+                if !self.stack_stack.end_block(n) {
+                    self.state = VmState::Error;
+                    return self.state;
+                }
             }
             b'u' => {
                 let count = self.active_stack_mut().pop();
-                self.stack_stack.understack_transfer(count);
+                if !self.stack_stack.understack_transfer(count) {
+                    self.state = VmState::Error;
+                    return self.state;
+                }
             }
 
             // Funge-Space memory access with MMIO hooks
@@ -459,6 +468,27 @@ mod tests {
         vm.run();
         assert_eq!(vm.space.get(5, 0), 7);
         assert!(vm.space.mutation_count >= 9);
+    }
+
+    #[test]
+    fn test_oversized_stack_stack_counts_stop_with_error() {
+        // ff*:*:*:* = 15^16 (about 6.6e18). Negated, `{` used to abort the
+        // process trying to allocate that many zeros; `u` looped that many
+        // times without counting cycles.
+        for src in ["ff*:*:*:*0\\-{@", "0{ff*:*:*:*u@", "0{ff*:*:*:*0\\-}@"] {
+            let mut vm = Interpreter::new(80, 25);
+            vm.load_source(src);
+            vm.set_max_cycles(Some(1000));
+            assert_eq!(vm.run(), VmState::Error, "{}", src);
+            assert!(vm.cycle_count < 20, "{}", src);
+        }
+
+        // Ordinary counts are unaffected.
+        let mut vm = Interpreter::new(80, 25);
+        vm.load_source("123 2{ 1} .. .@");
+        vm.set_max_cycles(Some(1000));
+        assert_eq!(vm.run(), VmState::Halted);
+        assert_eq!(vm.get_output_string(), "3 1 0 ");
     }
 
     #[test]
