@@ -20,6 +20,22 @@ fn run_kernel(source: &str) -> std::process::Output {
 }
 
 #[test]
+fn test_gates_pass_outside_the_repository_root() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let out = Command::new(env!("CARGO_BIN_EXE_poppet"))
+        .arg("test")
+        .current_dir(dir.path())
+        .output()
+        .expect("run poppet test");
+    assert!(
+        out.status.success(),
+        "poppet test failed outside the repo:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ALL QUALIFICATION GATES PASSED"));
+}
+
+#[test]
 fn run_returns_q_exit_code() {
     let out = run_kernel("7q");
     assert_eq!(out.status.code(), Some(7));
