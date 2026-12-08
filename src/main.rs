@@ -203,18 +203,19 @@ fn main() {
             println!("Running Poppet qualification gates...");
             let rhai = RhaiEngine::new();
 
+            // The gate scripts are compiled into the binary so `poppet test`
+            // works from any directory, not only from the repository root.
             let gates = [
-                ("Gate 1: HIPPS Overpressure Rapid Trip", "rhai/test_hipps_trip.rhai"),
-                ("Gate 2: TMR 2oo3 Transducer Voting", "rhai/test_tmr_voting.rhai"),
-                ("Gate 3: Valve Kinematics Benchmark", "rhai/test_valve_stroke.rhai"),
-                ("Gate 4: System Commissioning Sequence", "rhai/scada_commissioning.rhai"),
+                ("Gate 1: HIPPS Overpressure Rapid Trip", include_str!("../rhai/test_hipps_trip.rhai")),
+                ("Gate 2: TMR 2oo3 Transducer Voting", include_str!("../rhai/test_tmr_voting.rhai")),
+                ("Gate 3: Valve Kinematics Benchmark", include_str!("../rhai/test_valve_stroke.rhai")),
+                ("Gate 4: System Commissioning Sequence", include_str!("../rhai/scada_commissioning.rhai")),
             ];
 
-            for (name, path) in gates {
+            for (name, script) in gates {
                 print!("Executing {}... ", name);
-                let script = fs::read_to_string(path).expect("Test file must exist");
                 let mut sys = PoppetSystem::new(); // Fresh system state per gate
-                match rhai.eval_with_system(&script, &mut sys) {
+                match rhai.eval_with_system(script, &mut sys) {
                     Ok(_) => println!("[PASSED]"),
                     Err(e) => {
                         println!("[FAILED]");
