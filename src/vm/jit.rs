@@ -81,7 +81,9 @@ impl JitEngine {
         // Traverse corridor up to max block length of 64
         while length < 64 {
             let cell = space.get(curr.x, curr.y);
-            let b = cell as u8;
+            // Cells outside 0..=255 are not instructions; never truncate them
+            // into one (299 = 256 + '+' used to compile to Add).
+            let b = u8::try_from(cell).unwrap_or(0);
 
             // Check if instruction is a linear micro-op
             match b {
@@ -237,5 +239,22 @@ mod tests {
 
         let _ = jit.try_dispatch(&space, Coord::new(0, 0), (1, 0), &mut stack);
         assert_eq!(stack.pop(), 10); // 2 + 8 = 10
+    }
+
+    #[test]
+    fn test_jit_stops_at_out_of_range_cell() {
+        let mut space = FungeSpace::new(80, 25);
+        space.load_source("23 @", 0, 0);
+        space.put(2, 0, 256 + '+' as i64);
+
+        let mut jit = JitEngine::new();
+        let mut stack = FungeStack::new();
+
+        let (exit_pos, term) = jit
+            .try_dispatch(&space, Coord::new(0, 0), (1, 0), &mut stack)
+            .expect("23 compiles to a block");
+        assert_eq!(exit_pos, Coord::new(2, 0));
+        assert_eq!(term, 0);
+        assert_eq!(stack.values, vec![2, 3]);
     }
 }
