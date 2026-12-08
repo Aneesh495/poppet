@@ -38,6 +38,9 @@ jobs:
       - name: Run Execution Benchmarks
         run: cargo test --test test_benchmarks
 
+      - name: Run CLI Tests
+        run: cargo test --test test_cli
+
       - name: Run Qualification Gates
         run: cargo run --release -- test
 
