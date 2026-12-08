@@ -140,7 +140,12 @@ impl Interpreter {
             return VmState::Running;
         }
 
-        match cell as u8 {
+        // Only cells holding 0..=255 can name an instruction. Truncating with
+        // `as u8` made e.g. 320 (256 + '@') halt the VM and -197 act as ';'.
+        // Anything outside that range is an unknown instruction (a no-op here).
+        let op = u8::try_from(cell).unwrap_or(0);
+
+        match op {
             // Directional vectors
             b'>' => self.delta = (1, 0),
             b'<' => self.delta = (-1, 0),
@@ -208,10 +213,10 @@ impl Interpreter {
 
             // Numeric literals
             b'0'..=b'9' => {
-                self.active_stack_mut().push((cell as u8 - b'0') as i64);
+                self.active_stack_mut().push((op - b'0') as i64);
             }
             b'a'..=b'f' => {
-                self.active_stack_mut().push((cell as u8 - b'a' + 10) as i64);
+                self.active_stack_mut().push((op - b'a' + 10) as i64);
             }
 
             // Arithmetic and logic
@@ -454,5 +459,28 @@ mod tests {
         vm.run();
         assert_eq!(vm.space.get(5, 0), 7);
         assert!(vm.space.mutation_count >= 9);
+    }
+
+    #[test]
+    fn test_out_of_range_cells_are_not_instructions() {
+        // 88*5* = 320 = 256 + '@'. Writing it over the 'x' at (9, 0) used to
+        // halt the VM because the cell value was truncated to a byte.
+        let mut vm = Interpreter::new(80, 25);
+        vm.load_source("88*5*90p x1.@");
+        vm.set_max_cycles(Some(100));
+        assert_eq!(vm.run(), VmState::Halted);
+        assert_eq!(vm.space.get(9, 0), 320);
+        assert_eq!(vm.get_output_string(), "1 ");
+
+        // Values that alias other opcodes once truncated: 256 + '.', -197 (';'),
+        // 256 + '>' and -256 + '5'. None of them may act as an instruction.
+        for v in [256 + '.' as i64, -197, 256 + '>' as i64, '5' as i64 - 256] {
+            let mut vm = Interpreter::new(80, 25);
+            vm.load_source(" 7.@");
+            vm.space.put(0, 0, v);
+            vm.set_max_cycles(Some(100));
+            assert_eq!(vm.run(), VmState::Halted, "cell value {}", v);
+            assert_eq!(vm.get_output_string(), "7 ", "cell value {}", v);
+        }
     }
 }
