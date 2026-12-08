@@ -23,7 +23,8 @@ pub struct TmrVotingResult {
     pub trip_demanded: bool,
     /// Bitmask of healthy channels (bit 0: A, bit 1: B, bit 2: C).
     pub healthy_channels: u8,
-    /// Channel identified as out-of-tolerance outlier.
+    /// First channel (in A, B, C order) found out of tolerance, if any.
+    /// `healthy_channels` lists every channel that is within tolerance.
     pub degraded_channel: Option<char>,
 }
 
@@ -79,15 +80,13 @@ impl SafetyMonitor {
         let mut healthy = 0b111u8;
         let mut degraded = None;
 
-        if diff_a > SENSOR_DEVIATION_LIMIT_BAR_X10 {
-            healthy &= !0b001;
-            degraded = Some('A');
-        } else if diff_b > SENSOR_DEVIATION_LIMIT_BAR_X10 {
-            healthy &= !0b010;
-            degraded = Some('B');
-        } else if diff_c > SENSOR_DEVIATION_LIMIT_BAR_X10 {
-            healthy &= !0b100;
-            degraded = Some('C');
+        // Check every channel: when one reads low and another high, both sit
+        // outside the band around the median and both must leave the mask.
+        for (bit, name, diff) in [(0b001u8, 'A', diff_a), (0b010, 'B', diff_b), (0b100, 'C', diff_c)] {
+            if diff > SENSOR_DEVIATION_LIMIT_BAR_X10 {
+                healthy &= !bit;
+                degraded.get_or_insert(name);
+            }
         }
 
         if trip_demanded {
@@ -168,5 +167,24 @@ mod tests {
         assert!(res.trip_demanded);
         assert!(monitor.trip_latched);
         assert_eq!(res.voted_pressure, 3600);
+    }
+
+    #[test]
+    fn test_2oo3_two_channels_out_of_tolerance() {
+        let mut monitor = SafetyMonitor::default();
+        // A drifted low and C drifted high, both 50.0 bar from the median B.
+        let res = monitor.vote_2oo3(2000, 2500, 3000);
+        assert!(!res.trip_demanded);
+        assert_eq!(res.voted_pressure, 2500);
+        assert_eq!(res.healthy_channels, 0b010);
+        assert_eq!(res.degraded_channel, Some('A'));
+
+        // Single outliers on B and C are still reported on their own.
+        let res = monitor.vote_2oo3(2500, 2000, 2505);
+        assert_eq!(res.healthy_channels, 0b101);
+        assert_eq!(res.degraded_channel, Some('B'));
+        let res = monitor.vote_2oo3(2500, 2505, 1000);
+        assert_eq!(res.healthy_channels, 0b011);
+        assert_eq!(res.degraded_channel, Some('C'));
     }
 }
