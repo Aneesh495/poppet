@@ -76,6 +76,14 @@ impl FungeStack {
     }
 }
 
+/// Largest element count a single `{`, `}` or `u` may move or zero-fill.
+///
+/// The count comes straight off the stack, so a kernel can ask for anything up
+/// to `i64::MAX`. Without a bound, `{` with a large negative count tried to
+/// allocate that many zeros (aborting the process) and `u` looped that many
+/// times outside the cycle budget. Requests above this limit are rejected.
+pub const MAX_BLOCK_TRANSFER: u64 = 1 << 20;
+
 /// Befunge-98 hierarchical Stack-Stack structure.
 #[derive(Debug, Clone, Default)]
 pub struct FungeStackStack {
@@ -106,7 +114,13 @@ impl FungeStackStack {
     }
 
     /// Begins a new block scope ({). Moves n items from current stack into new top stack.
-    pub fn begin_block(&mut self, n: i64) {
+    ///
+    /// Returns false (and changes nothing) if |n| exceeds [`MAX_BLOCK_TRANSFER`].
+    #[must_use]
+    pub fn begin_block(&mut self, n: i64) -> bool {
+        if n.unsigned_abs() > MAX_BLOCK_TRANSFER {
+            return false;
+        }
         let mut new_stack = FungeStack::new();
         if n > 0 {
             let active = self.active_mut();
@@ -116,17 +130,24 @@ impl FungeStackStack {
             new_stack.values = moved;
         } else if n < 0 {
             // Negative n pushes zero-initialized elements
-            let count = (-n) as usize;
+            let count = n.unsigned_abs() as usize;
             new_stack.values = vec![0; count];
         }
         self.stacks.push(new_stack);
+        true
     }
 
     /// Ends block scope (}). Moves n items from active stack back down to underlying stack.
-    pub fn end_block(&mut self, n: i64) {
+    ///
+    /// Returns false (and changes nothing) if |n| exceeds [`MAX_BLOCK_TRANSFER`].
+    #[must_use]
+    pub fn end_block(&mut self, n: i64) -> bool {
+        if n.unsigned_abs() > MAX_BLOCK_TRANSFER {
+            return false;
+        }
         if self.stacks.len() <= 1 {
             // Cannot pop the base stack
-            return;
+            return true;
         }
         let popping = self.stacks.pop().unwrap();
         let target = self.active_mut();
@@ -138,16 +159,23 @@ impl FungeStackStack {
                 target.push(*val);
             }
         } else if n < 0 {
-            let drop_count = (-n as usize).min(target.len());
+            let drop_count = (n.unsigned_abs() as usize).min(target.len());
             let new_len = target.len() - drop_count;
             target.values.truncate(new_len);
         }
+        true
     }
 
     /// Transfers items between active stack and understack (u).
-    pub fn understack_transfer(&mut self, count: i64) {
+    ///
+    /// Returns false (and changes nothing) if |count| exceeds [`MAX_BLOCK_TRANSFER`].
+    #[must_use]
+    pub fn understack_transfer(&mut self, count: i64) -> bool {
+        if count.unsigned_abs() > MAX_BLOCK_TRANSFER {
+            return false;
+        }
         if self.stacks.len() < 2 {
-            return;
+            return true;
         }
         let active_idx = self.stacks.len() - 1;
         let parent_idx = active_idx - 1;
@@ -158,11 +186,12 @@ impl FungeStackStack {
                 self.stacks[active_idx].push(v);
             }
         } else if count < 0 {
-            for _ in 0..(-count) {
+            for _ in 0..count.unsigned_abs() {
                 let v = self.stacks[active_idx].pop();
                 self.stacks[parent_idx].push(v);
             }
         }
+        true
     }
 
     /// Returns the number of stack frames.
@@ -211,7 +240,7 @@ mod tests {
         ss.active_mut().push(300);
 
         // Begin block taking top 2 items
-        ss.begin_block(2);
+        assert!(ss.begin_block(2));
         assert_eq!(ss.frame_count(), 2);
         assert_eq!(ss.active().len(), 2);
         assert_eq!(ss.active().values, vec![200, 300]);
@@ -220,8 +249,35 @@ mod tests {
         ss.active_mut().push(400);
 
         // End block transferring top 1 item back down
-        ss.end_block(1);
+        assert!(ss.end_block(1));
         assert_eq!(ss.frame_count(), 1);
         assert_eq!(ss.active().values, vec![100, 400]);
+    }
+
+    #[test]
+    fn test_stack_stack_rejects_oversized_counts() {
+        let mut ss = FungeStackStack::new();
+        ss.active_mut().push(7);
+
+        // Used to try allocating i64::MAX zeros, or overflow negating i64::MIN.
+        assert!(!ss.begin_block(-i64::MAX));
+        assert!(!ss.begin_block(i64::MIN));
+        assert_eq!(ss.frame_count(), 1);
+        assert_eq!(ss.active().values, vec![7]);
+
+        // The limit itself is still accepted.
+        let limit = MAX_BLOCK_TRANSFER as i64;
+        assert!(ss.begin_block(-limit));
+        assert_eq!(ss.active().len(), MAX_BLOCK_TRANSFER as usize);
+
+        // Used to loop i64::MAX times.
+        assert!(!ss.understack_transfer(i64::MAX));
+        assert!(!ss.understack_transfer(i64::MIN));
+        assert!(!ss.end_block(i64::MIN));
+        assert_eq!(ss.frame_count(), 2);
+
+        assert!(ss.end_block(-1));
+        assert_eq!(ss.frame_count(), 1);
+        assert!(ss.active().is_empty());
     }
 }
