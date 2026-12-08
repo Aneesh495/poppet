@@ -210,6 +210,8 @@ Run the Triple Modular Redundancy 2oo3 voting kernel with execution statistics:
 cargo run --release -- run kernels/tmr_voter.b98 --stats
 ```
 
+`poppet run` exits with the value a kernel passes to `q` (0 after `@`), exits 1 if the VM stops on an error, and exits 0 when a cyclic kernel simply reaches its `--max-cycles` budget.
+
 ### 5. Launch the Interactive Funge-Space Viewport Debugger
 
 Inspect the 2D toroidal memory grid and execution pointer in real-time:

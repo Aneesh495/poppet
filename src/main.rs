@@ -105,6 +105,18 @@ fn main() {
                 println!("  Final Stack Top:  {}", vm.active_stack().peek());
                 println!("  Stack Depth:      {}", vm.active_stack().len());
             }
+
+            // Funge-98 `q` hands its value to the host as the exit status (and
+            // `@` exits 0). Cyclic control kernels normally run until the cycle
+            // budget expires, so a timeout is not treated as a failure.
+            match state {
+                VmState::Halted => std::process::exit(vm.exit_code),
+                VmState::Error => {
+                    eprintln!("Kernel stopped with a VM error");
+                    std::process::exit(1);
+                }
+                _ => {}
+            }
         }
 
         Commands::Sim { duration_ms, step_ms, surge } => {
