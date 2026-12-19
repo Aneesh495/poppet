@@ -120,6 +120,13 @@ fn main() {
         }
 
         Commands::Sim { duration_ms, step_ms, surge } => {
+            // A zero or negative step never advances simulated time, and a NaN
+            // or infinite step skips the loop, so reject both before starting.
+            if !(step_ms.is_finite() && step_ms > 0.0) {
+                eprintln!("Error: --step-ms must be a positive, finite number (got {step_ms})");
+                std::process::exit(2);
+            }
+
             println!("Starting Poppet Subsea Hydraulic Simulation ({} ms)...", duration_ms);
             let mut hal = HydraulicHal::new();
             let mut safety = SafetyMonitor::default();
