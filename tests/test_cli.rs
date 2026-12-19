@@ -54,3 +54,46 @@ fn run_exits_zero_on_halt_and_on_cycle_budget() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("Final VM State: Timeout"));
 }
+
+fn run_sim(step: &str) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_poppet"))
+        .args(["sim", "--duration-ms", "20", &format!("--step-ms={step}")])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn poppet sim");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if child.try_wait().expect("wait").is_some() {
+            break;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("poppet sim --step-ms={step} did not exit");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("collect output")
+}
+
+#[test]
+fn sim_rejects_steps_that_do_not_advance_time() {
+    for step in ["0", "-1", "nan", "inf"] {
+        let out = run_sim(step);
+        assert_eq!(out.status.code(), Some(2), "step {step}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("--step-ms must be a positive, finite number"),
+            "step {step}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn sim_runs_with_a_positive_step() {
+    let out = run_sim("5");
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Simulation finished cleanly."));
+}
